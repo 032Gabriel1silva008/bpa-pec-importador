@@ -81,16 +81,38 @@
       {% set address_rows = missing_address_rows|default([]) %}
       <div class="section-heading review-heading">
         <div class="heading-with-step"><span class="step-number">2</span><div><h2>Revisão dos atendimentos</h2><p>Confira o paciente localizado, profissional, data, CID e situação de cada linha.</p></div></div>
-        {% if address_rows and not result %}
-        <form method="post" action="/lote/{{ payload.batch_id }}/ignorar-sem-endereco">
-          <input type="hidden" name="review_sha256" value="{{ payload.review_sha256 }}">
-          <button class="secondary" type="submit">Ignorar linhas sem endereço ({{ address_rows|length }})</button>
-        </form>
+        {% if not result and (address_rows or sum_duplicates|default(false) or summable_duplicates|default(0)) %}
+        <div class="review-heading-actions">
+          {% if sum_duplicates|default(false) %}
+          <form method="post" action="/lote/{{ payload.batch_id }}/somar-duplicados">
+            <input type="hidden" name="review_sha256" value="{{ payload.review_sha256 }}">
+            <input type="hidden" name="enabled" value="0">
+            <button class="secondary" type="submit">Voltar a ignorar duplicados</button>
+          </form>
+          {% elif summable_duplicates|default(0) %}
+          <form method="post" action="/lote/{{ payload.batch_id }}/somar-duplicados">
+            <input type="hidden" name="review_sha256" value="{{ payload.review_sha256 }}">
+            <input type="hidden" name="enabled" value="1">
+            <button class="secondary" type="submit">Somar duplicados na quantidade ({{ summable_duplicates }})</button>
+          </form>
+          {% endif %}
+          {% if address_rows %}
+          <form method="post" action="/lote/{{ payload.batch_id }}/ignorar-sem-endereco">
+            <input type="hidden" name="review_sha256" value="{{ payload.review_sha256 }}">
+            <button class="secondary" type="submit">Ignorar linhas sem endereço ({{ address_rows|length }})</button>
+          </form>
+          {% endif %}
+        </div>
         {% endif %}
       </div>
+      {% if sum_duplicates|default(false) %}
+      <p class="duplicate-sum-note" role="note"><strong>Soma de duplicados ativa.</strong> O mesmo paciente com o mesmo profissional na mesma data entra uma única vez no BPA, com a quantidade igual ao número de vezes que foi atendido.</p>
+      {% elif summable_duplicates|default(0) and not result %}
+      <p class="duplicate-sum-note" role="note">Há {{ summable_duplicates }} linha(s) repetida(s) (mesmo paciente, profissional e data). Hoje elas são ignoradas; com <strong>Somar duplicados na quantidade</strong>, a primeira linha vai para o BPA com a quantidade total em vez de 1.</p>
+      {% endif %}
       <div class="table-shell">
         <table>
-          <thead><tr><th>Linha</th><th>Paciente PEC</th><th>Profissional</th><th>Data</th><th>CID</th><th>Status</th><th>Motivo ou aviso</th><th>Ações</th></tr></thead>
+          <thead><tr><th>Linha</th><th>Paciente PEC</th><th>Profissional</th><th>Data</th><th>CID</th><th>Qtd.</th><th>Status</th><th>Motivo ou aviso</th><th>Ações</th></tr></thead>
           <tbody>
             {% for item in payload["items"] %}
             <tr>
@@ -99,6 +121,7 @@
               <td>{{ item.professional_name }}</td>
               <td class="cell-nowrap">{{ item.service_date }}</td>
               <td class="cell-nowrap">{{ item.final_cid or '—' }}</td>
+              <td class="cell-nowrap">{% if item.status == "SOMADO_NA_QUANTIDADE" %}—{% elif item.quantity|default(1) > 1 %}<strong class="quantity-badge">{{ item.quantity }}</strong>{% else %}1{% endif %}</td>
               <td><span class="status" data-status="{{ item.status }}">{{ item.status }}</span></td>
               <td class="cell-muted">
                 {% if item.row in address_rows %}<strong class="field-message--warning">Adicionar endereço.</strong>{% endif %}
@@ -133,10 +156,10 @@
       <div class="section-heading"><div class="heading-with-step"><span class="step-number">3</span><div><h2>Prévia de gravação</h2><p>Revise inclusões novas, CIDs ausentes e correções para o CNES do CEAE. A gravação recalcula tudo sobre o banco ativo.</p></div></div></div>
       <div class="table-shell">
         <table>
-          <thead><tr><th>Linha</th><th>Profissional</th><th>CNES destino</th><th>Data</th><th>Folha</th><th>Seq.</th><th>Procedimento</th><th>CID</th><th>Status</th></tr></thead>
+          <thead><tr><th>Linha</th><th>Profissional</th><th>CNES destino</th><th>Data</th><th>Folha</th><th>Seq.</th><th>Procedimento</th><th>CID</th><th>Qtd.</th><th>Status</th></tr></thead>
           <tbody>
             {% for item in preview["items"] %}
-            <tr><td>{{ item.row }}</td><td>{{ item.professional_name }}</td><td class="cell-nowrap">{{ item.cnes }}</td><td class="cell-nowrap">{{ item.service_date }}</td><td>{{ item.sheet }}</td><td>{{ item.sequence }}</td><td class="cell-nowrap">{{ item.procedure }}</td><td class="cell-nowrap">{{ item.final_cid or '—' }}</td><td><span class="status" data-status="{{ item.status }}">{{ item.status }}</span></td></tr>
+            <tr><td>{{ item.row }}</td><td>{{ item.professional_name }}</td><td class="cell-nowrap">{{ item.cnes }}</td><td class="cell-nowrap">{{ item.service_date }}</td><td>{{ item.sheet }}</td><td>{{ item.sequence }}</td><td class="cell-nowrap">{{ item.procedure }}</td><td class="cell-nowrap">{{ item.final_cid or '—' }}</td><td class="cell-nowrap">{% if item.status == "PRONTO_PARA_ADICIONAR" %}{% if item.quantity|default(1) > 1 %}<strong class="quantity-badge">{{ item.quantity }}</strong>{% else %}1{% endif %}{% else %}—{% endif %}</td><td><span class="status" data-status="{{ item.status }}">{{ item.status }}</span></td></tr>
             {% endfor %}
           </tbody>
         </table>

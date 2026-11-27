@@ -22,6 +22,66 @@ from app.services.spreadsheet_service import read_cid_rows, read_rows, sha256_fi
 
 
 CID_CROSS_SOURCE = "PLANILHA_CRUZADA_CPF_DATA_PROFISSIONAL"
+DUPLICATE_REASON = (
+    "Duplicidade real: mesmo paciente, profissional e data; não será incluído novamente."
+)
+QUANTITY_SOURCE = "quantidade_somada_na_linha"
+
+
+def _duplicate_key(item: ReviewItem) -> tuple[str, str, str] | None:
+    cpf = normalize_cpf(item.patient.cpf)
+    if not valid_cpf(cpf) or not item.professional_cns or len(item.service_date) != 8:
+        # Sem CPF válido não há como garantir que é o mesmo paciente; nada é somado.
+        return None
+    return cpf, item.professional_cns, item.service_date
+
+
+def apply_duplicate_quantities(items: list[ReviewItem], enabled: bool) -> int:
+    """Soma as repetições do mesmo paciente, profissional e data na primeira linha.
+
+    A operação é idempotente: sempre parte do estado sem soma e, quando ativada,
+    transforma cada IGNORADO_DUPLICIDADE em SOMADO_NA_QUANTIDADE e acrescenta 1
+    à quantidade da primeira linha com a mesma chave. Retorna quantas linhas
+    foram somadas.
+    """
+    for item in items:
+        item.quantity = 1
+        if item.status == Status.SOMADO_NA_QUANTIDADE:
+            item.status = Status.IGNORADO_DUPLICIDADE
+            item.reason = DUPLICATE_REASON
+        item.sources.pop(QUANTITY_SOURCE, None)
+    if not enabled:
+        return 0
+
+    ordered = sorted(items, key=lambda current: current.row)
+    primaries: dict[tuple[str, str, str], ReviewItem] = {}
+    for item in ordered:
+        key = _duplicate_key(item)
+        if key and item.status != Status.IGNORADO_DUPLICIDADE:
+            primaries.setdefault(key, item)
+    merged = 0
+    for item in ordered:
+        if item.status != Status.IGNORADO_DUPLICIDADE:
+            continue
+        key = _duplicate_key(item)
+        primary = primaries.get(key) if key else None
+        if primary is None:
+            continue
+        primary.quantity += 1
+        item.status = Status.SOMADO_NA_QUANTIDADE
+        item.reason = (
+            f"Somado à quantidade da linha {primary.row}: mesmo paciente, "
+            "profissional e data; não gera linha separada no BPA."
+        )
+        item.sources[QUANTITY_SOURCE] = str(primary.row)
+        merged += 1
+    return merged
+
+
+def summable_duplicate_rows(payload: dict[str, Any]) -> int:
+    """Quantas linhas seriam somadas se a opção fosse ativada agora."""
+    items = [ReviewItem.from_dict(raw) for raw in payload.get("items", [])]
+    return apply_duplicate_quantities(items, True)
 
 
 def rows_missing_address(payload: dict[str, Any]) -> set[int]:
@@ -71,7 +131,7 @@ class BatchService:
                 key = (cpf, professional.cns, service_date)
                 if key in seen:
                     item.status = Status.IGNORADO_DUPLICIDADE
-                    item.reason = "Duplicidade real: mesmo paciente, profissional e data; não será incluído novamente."
+                    item.reason = DUPLICATE_REASON
                 else:
                     seen.add(key)
                 items.append(item)
@@ -152,10 +212,7 @@ class BatchService:
                 key = (cpf, professional.cns, service_date)
                 if key in seen:
                     item.status = Status.IGNORADO_DUPLICIDADE
-                    item.reason = (
-                        "Duplicidade real: mesmo paciente, profissional e data; "
-                        "não será incluído novamente."
-                    )
+                    item.reason = DUPLICATE_REASON
                 else:
                     seen.add(key)
                 items.append(item)
@@ -216,6 +273,7 @@ class BatchService:
             and item.patient.cpf
             and item.service_date
             and item.status != Status.IGNORADO_DUPLICIDADE
+            and item.status != Status.SOMADO_NA_QUANTIDADE
             and item.status != Status.AGUARDANDO_CONFIRMACAO
         }
         for item in items:
@@ -287,15 +345,14 @@ class BatchService:
             key = (item.patient.cpf, item.professional_cns, item.service_date)
             if all(key) and key in seen:
                 item.status = Status.IGNORADO_DUPLICIDADE
-                item.reason = (
-                    "Duplicidade real: mesmo paciente, profissional e data; "
-                    "não será incluído novamente."
-                )
+                item.reason = DUPLICATE_REASON
             elif all(key):
                 seen.add(key)
             resolved += 1
         if not resolved:
             return payload, 0
+        if payload.get("sum_duplicates"):
+            apply_duplicate_quantities(items, True)
         updated = dict(payload)
         updated["items"] = [item.to_dict() for item in items]
         return updated, resolved
@@ -356,6 +413,8 @@ class BatchService:
                 ):
                     item.status = Status.REVISAO_INICIAL
                     item.reason = ""
+            if payload.get("sum_duplicates"):
+                apply_duplicate_quantities(items, True)
             updated = dict(payload)
             updated["items"] = [current.to_dict() for current in items]
             prepared.append((filename, updated))
@@ -409,6 +468,46 @@ class BatchService:
         for filename, payload in snapshots.items():
             self.update_review(batch_id, payload, filename=filename)
         return rows
+
+    def set_duplicate_quantity(self, batch_id: str, review_sha256: str, enabled: bool) -> int:
+        """Liga ou desliga a soma de duplicados na quantidade em todas as revisões do lote."""
+        directory = self.reviews.batch_dir(batch_id)
+        if (directory / "resultado_gravacao.json").exists():
+            raise ValueError("Este lote já foi gravado e não pode mais ser alterado")
+
+        # Mesma ordem de ignore_missing_addresses: a revisão final é salva por último.
+        filenames = ("revisao_planilha.json", "lote_revisado.json", "revisao_final.json")
+        snapshots = {
+            filename: self.reviews.read(batch_id, filename)
+            for filename in filenames
+            if (directory / filename).is_file()
+        }
+        current = snapshots.get("revisao_final.json", snapshots.get("revisao_planilha.json"))
+        if current is None:
+            raise ValueError("Revisão do lote não encontrada")
+        for payload in snapshots.values():
+            self.reviews.verify_hash(payload)
+            if any(payload.get(key) != current.get(key) for key in ("batch_id", "competence", "source_sha256")):
+                raise ValueError("As revisões pertencem a origens diferentes. Confira o lote.")
+        if review_sha256 != current["review_sha256"]:
+            raise ValueError("A revisão do lote mudou. Volte ao lote e confira as linhas.")
+
+        merged_rows = 0
+        prepared: dict[str, dict[str, Any]] = {}
+        for filename, payload in snapshots.items():
+            items = [ReviewItem.from_dict(raw) for raw in payload.get("items", [])]
+            merged = apply_duplicate_quantities(items, enabled)
+            if payload is current:
+                merged_rows = merged
+            updated = dict(payload)
+            updated["items"] = [item.to_dict() for item in items]
+            updated["sum_duplicates"] = enabled
+            prepared[filename] = updated
+
+        (directory / "previa_firebird.json").unlink(missing_ok=True)
+        for filename, payload in prepared.items():
+            self.update_review(batch_id, payload, filename=filename)
+        return merged_rows
 
     def import_cids_into_pec_batch(
         self,

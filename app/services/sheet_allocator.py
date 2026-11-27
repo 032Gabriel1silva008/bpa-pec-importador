@@ -34,7 +34,22 @@ def _reserve_slot(
     return f"{chosen:03d}", "01"
 
 
-def allocate(items: list[ReviewItem], existing: list[ExistingProduction]) -> list[ReviewItem]:
+def _quantity_not_applied_warning(item: ReviewItem) -> None:
+    if item.quantity <= 1:
+        return
+    warning = (
+        f"Quantidade {item.quantity} não é aplicada a atendimento que já existe no BPA; "
+        "a quantidade gravada lá foi preservada."
+    )
+    if warning not in item.warnings:
+        item.warnings.append(warning)
+
+
+def allocate(
+    items: list[ReviewItem],
+    existing: list[ExistingProduction],
+    sum_duplicates: bool = False,
+) -> list[ReviewItem]:
     occupied: dict[tuple[str, str, str, str, str], dict[int, set[int]]] = defaultdict(lambda: defaultdict(set))
     used_sheets: dict[tuple[str, str, str, str], set[int]] = defaultdict(set)
     existing_identities: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -47,6 +62,7 @@ def allocate(items: list[ReviewItem], existing: list[ExistingProduction]) -> lis
         existing_rows[(row.professional_cns, row.service_date)].append(row)
 
     seen: dict[tuple[str, str], set[str]] = defaultdict(set)
+    added: dict[tuple[str, str], list[tuple[set[str], ReviewItem]]] = defaultdict(list)
     planned_updates: set[tuple[str, str, str, str, str, str, str]] = set()
     candidates = [i for i in items if i.status in PREVIEW_CANDIDATE_STATUSES]
     candidates.sort(key=lambda i: (i.professional_cns, i.service_date, i.row))
@@ -54,6 +70,7 @@ def allocate(items: list[ReviewItem], existing: list[ExistingProduction]) -> lis
         ids = _identity(item.patient.cpf, item.patient.cns)
         duplicate_key = (item.professional_cns, item.service_date)
         if ids & existing_identities[duplicate_key]:
+            _quantity_not_applied_warning(item)
             exact_cpf_matches = [
                 row
                 for row in existing_rows[duplicate_key]
@@ -139,10 +156,23 @@ def allocate(items: list[ReviewItem], existing: list[ExistingProduction]) -> lis
                 )
             continue
         if ids & seen[duplicate_key]:
+            target = next(
+                (row for row_ids, row in added[duplicate_key] if ids & row_ids),
+                None,
+            )
+            if sum_duplicates and target is not None:
+                target.quantity += item.quantity
+                item.status = Status.SOMADO_NA_QUANTIDADE
+                item.reason = (
+                    f"Somado à quantidade da linha {target.row}: mesmo paciente, "
+                    "profissional e data; não gera linha separada no BPA."
+                )
+                continue
             item.status = Status.IGNORADO_DUPLICIDADE
             item.reason = "Duplicidade real: mesmo paciente, profissional e data; não será incluído novamente."
             continue
         seen[duplicate_key] |= ids
+        added[duplicate_key].append((ids, item))
         item.sheet, item.sequence = _reserve_slot(item, occupied, used_sheets)
         item.status = Status.PRONTO_PARA_ADICIONAR
     return items
