@@ -50,6 +50,7 @@ Também é possível usar `ABRIR_IMPORTADOR.cmd`. Para instalar OCR: `powershell
 
 - CPF é sempre texto, recebe zeros à esquerda até 11 dígitos e é exibido formatado; CPF e CNS são mascarados em logs e relatórios gerais.
 - Duplicidade real é somente a mesma identidade, profissional e data. O mesmo paciente pode aparecer com profissionais ou datas diferentes.
+- Por padrão a duplicidade real é ignorada. Na revisão do lote, **Somar duplicados na quantidade** faz o paciente repetido entrar uma única vez no BPA com `PRD_QT_P` igual ao número de atendimentos (ex.: duas vezes com a mesma médica no dia 13 → uma linha com quantidade 2). As repetições ficam como `SOMADO_NA_QUANTIDADE`. Só soma linhas com CPF válido; **Voltar a ignorar duplicados** desfaz. A opção invalida a prévia anterior. Se o atendimento já existir no BPA, a quantidade gravada lá é preservada e a prévia mostra um aviso.
 - Cada profissional tem sua sequência própria. Datas são ordenadas; até 20 pacientes ocupam a folha; a 21ª linha abre outra; datas e profissionais nunca são misturados.
 - Folhas existentes não são renumeradas. Uma sequência livre da mesma data é preenchida; data nova usa a próxima folha depois da maior existente.
 - Profissional é identificado pelo CNS. O nome aceita acentos, preposições e abreviações apenas na importação.

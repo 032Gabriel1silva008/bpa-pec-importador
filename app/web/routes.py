@@ -19,7 +19,12 @@ from app.models import ReviewItem, Status
 from app.repositories.audit_repository import AuditRepository
 from app.repositories.firebird_repository import FirebirdRepository
 from app.repositories.review_repository import ReviewRepository
-from app.services.batch_service import BatchService, rows_missing_address, validate_competence
+from app.services.batch_service import (
+    BatchService,
+    rows_missing_address,
+    summable_duplicate_rows,
+    validate_competence,
+)
 from app.services.dashboard_service import environment_summary, recent_batches
 from app.services.divergence_service import generate_ignored_csv, generate_pdf
 from app.services.firebird_workflow import FirebirdWorkflow
@@ -194,6 +199,8 @@ def batch_view(request: Request, batch_id: str):
             "result": result,
             "invalid_cpf_rows": invalid_cpf_rows,
             "missing_address_rows": rows_missing_address(payload),
+            "sum_duplicates": bool(payload.get("sum_duplicates")),
+            "summable_duplicates": summable_duplicate_rows(payload),
             "pec_retry_count": sum(
                 item.get("status") == Status.ERRO_TECNICO for item in payload.get("items", [])
             ),
@@ -226,6 +233,43 @@ def ignore_batch_missing_addresses(request: Request, batch_id: str, review_sha25
         )
     if rows:
         svc["audit"].record(batch_id, "BATCH_MISSING_ADDRESSES_IGNORED", {"rows": sorted(rows)})
+    return RedirectResponse(f"/lote/{batch_id}", status_code=303)
+
+
+@router.post("/lote/{batch_id}/somar-duplicados")
+def toggle_batch_duplicate_quantity(
+    request: Request,
+    batch_id: str,
+    review_sha256: str = Form(...),
+    enabled: str = Form(...),
+):
+    svc = services(request)
+    turn_on = enabled == "1"
+    try:
+        with JOB_START_LOCK:
+            if pec_job_running() or any(
+                job.get("status") == "RUNNING" and job.get("kind") == "FIREBIRD_WRITE"
+                for job in tuple(JOBS.values())
+            ):
+                raise ValueError("Aguarde a conclusão da consulta ao PEC ou da gravação em andamento.")
+            merged = svc["batch"].set_duplicate_quantity(batch_id, review_sha256, turn_on)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {
+                "title": "Não foi possível alterar a soma de duplicados",
+                "message": str(exc),
+                "return_url": f"/lote/{batch_id}",
+                "return_label": "Voltar ao lote",
+            },
+            status_code=400,
+        )
+    svc["audit"].record(
+        batch_id,
+        "BATCH_DUPLICATE_QUANTITY_ENABLED" if turn_on else "BATCH_DUPLICATE_QUANTITY_DISABLED",
+        {"summed_rows": merged},
+    )
     return RedirectResponse(f"/lote/{batch_id}", status_code=303)
 
 

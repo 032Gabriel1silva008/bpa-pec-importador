@@ -11,6 +11,7 @@ class Status(StrEnum):
     PRONTO_PARA_ADICIONAR = "PRONTO_PARA_ADICIONAR"
     IGNORADO_PEC = "IGNORADO_PEC"
     IGNORADO_DUPLICIDADE = "IGNORADO_DUPLICIDADE"
+    SOMADO_NA_QUANTIDADE = "SOMADO_NA_QUANTIDADE"
     AGUARDANDO_CONFIRMACAO = "AGUARDANDO_CONFIRMACAO"
     CID_OMITIDO = "CID_OMITIDO"
     JA_EXISTE_NO_BPA = "JA_EXISTE_NO_BPA"
@@ -80,6 +81,9 @@ class ReviewItem:
     patient: Patient = field(default_factory=Patient)
     sheet: str = ""
     sequence: str = ""
+    # Quantidade gravada em S_PRD.PRD_QT_P. Fica acima de 1 somente quando a
+    # opção de somar duplicados reúne atendimentos repetidos nesta linha.
+    quantity: int = 1
     status: Status = Status.REVISAO_INICIAL
     reason: str = ""
     warnings: list[str] = field(default_factory=list)

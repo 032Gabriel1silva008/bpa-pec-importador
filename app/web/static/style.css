@@ -532,6 +532,32 @@ button:disabled,
 
 .review-heading { flex-wrap: wrap; }
 
+.review-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.duplicate-sum-note {
+  margin: -6px 0 16px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #e8f7ee;
+  color: #1d5b39;
+  font-size: .88rem;
+}
+
+.quantity-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #d9f4e4;
+  color: #12663a;
+  font-size: .8rem;
+}
+
 .step-number {
   display: inline-grid;
   place-items: center;
@@ -877,6 +903,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .status[data-status="PRONTO_PARA_ATUALIZAR_CID"] { background: #e9e4ff; color: #5140b8; }
 .status[data-status="PRONTO_PARA_CORRIGIR_CNES"] { background: #dff7ff; color: #006784; }
 .status[data-status="PRONTO_PARA_CORRIGIR_CNES_E_CID"] { background: #e9e4ff; color: #4934b6; }
+.status[data-status="SOMADO_NA_QUANTIDADE"] { background: #e0f6e9; color: #17683d; }
 .status[data-status="IGNORADO_PEC"],
 .status[data-status="IGNORADO_DUPLICIDADE"],
 .status[data-status="JA_EXISTE_NO_BPA"] { background: #eff0f5; color: #63677d; }

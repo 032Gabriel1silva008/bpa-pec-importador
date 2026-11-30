@@ -74,7 +74,7 @@ class FirebirdWorkflow:
                 if match.get("DB_BIRTH") and match.get("DB_BIRTH") != item.patient.birth_date:
                     item.warnings.append("Nascimento do CADCNS diverge do PEC; cadastro antigo preservado, dados PEC usados somente na nova produção")
         existing = self.repository.existing_production(payload["competence"], [item.professional_cns for item in candidates])
-        allocate(items, existing)
+        allocate(items, existing, sum_duplicates=bool(payload.get("sum_duplicates")))
         preview = dict(payload)
         preview["items"] = [item.to_dict() for item in items]
         preview["based_on_review_sha256"] = payload["review_sha256"]
@@ -92,6 +92,9 @@ class FirebirdWorkflow:
                 ),
                 "cnes_corrections": sum(
                     i.status in CNES_UPDATE_STATUSES for i in items
+                ),
+                "summed_duplicates": sum(
+                    i.status == Status.SOMADO_NA_QUANTIDADE for i in items
                 ),
             },
         )
@@ -116,6 +119,7 @@ class FirebirdWorkflow:
                 item.get("sources", {}).get("existing_cnes"),
                 item.get("sources", {}).get("existing_sheet"),
                 item.get("sources", {}).get("existing_sequence"),
+                item.get("quantity", 1),
             )
             for item in preview["items"]
         }
@@ -130,6 +134,7 @@ class FirebirdWorkflow:
                 item.get("sources", {}).get("existing_cnes"),
                 item.get("sources", {}).get("existing_sheet"),
                 item.get("sources", {}).get("existing_sequence"),
+                item.get("quantity", 1),
             )
             for item in refreshed["items"]
         }
